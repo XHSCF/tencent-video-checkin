@@ -19,9 +19,23 @@ https://raw.githubusercontent.com/XHSCF/tencent-video-checkin/main/tencent_video
 
 ## 安装
 
-### 1. 开启 MitM
+### 1. 远程添加凭证捕获 Rewrite（推荐）
 
-在 Quantumult X 中安装并信任 MitM 证书，然后加入：
+在 Quantumult X 的“重写”页面添加远程资源：
+
+```text
+https://raw.githubusercontent.com/XHSCF/tencent-video-checkin/main/rewrite.conf
+```
+
+保存并启用“腾讯视频 VIP 签到凭证捕获”资源。该远程资源已经包含 Rewrite 规则和 `vip.video.qq.com` MitM 主机名，不需要手动把规则写入本地配置。
+
+如果你的 Quantumult X 没有自动合并远程资源中的 MitM 主机名，再手动加入 `vip.video.qq.com` 即可。
+
+### 2. 确认证书和 MitM
+
+在 Quantumult X 中安装并完全信任 MitM 证书，确认 MitM 和 Rewrite 总开关均已开启。
+
+手动配置方式仅作为远程资源不可用时的备用方案：
 
 ```ini
 [mitm]
@@ -29,8 +43,6 @@ hostname = vip.video.qq.com
 ```
 
 如果现有配置已经有 `[mitm]`，只需把 `vip.video.qq.com` 合并到原有 `hostname`，不要重复创建配置段。
-
-### 2. 添加凭证捕获 Rewrite
 
 ```ini
 [rewrite_local]
@@ -41,7 +53,7 @@ hostname = vip.video.qq.com
 
 当天已经完成签到时，请等到下一次可签到时再捕获。脚本不会把 HAR 中的账号凭证硬编码到仓库。
 
-### 3. 添加定时任务
+### 3. 远程添加定时任务
 
 每天北京时间 08:00 执行：
 
