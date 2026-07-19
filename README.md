@@ -27,7 +27,7 @@ https://raw.githubusercontent.com/XHSCF/tencent-video-checkin/main/tencent_video
 https://raw.githubusercontent.com/XHSCF/tencent-video-checkin/main/rewrite.conf
 ```
 
-保存并启用“腾讯视频 VIP 签到凭证捕获”资源。该远程资源已经包含 Rewrite 规则和 `vip.video.qq.com` MitM 主机名，不需要手动把规则写入本地配置。
+资源类型选择“重写”，资源解析器保持关闭。保存并启用“腾讯视频 VIP 签到凭证捕获”资源。该远程文件采用 Quantumult X 原生重写资源格式，已经包含 Rewrite 规则和 `vip.video.qq.com` MitM 主机名，不需要第三方解析器，也不需要手动把规则写入本地配置。
 
 如果你的 Quantumult X 没有自动合并远程资源中的 MitM 主机名，再手动加入 `vip.video.qq.com` 即可。
 
@@ -55,18 +55,18 @@ hostname = vip.video.qq.com
 
 ### 3. 远程添加定时任务
 
-每天北京时间 08:00 执行：
+每天北京时间 07:50 执行：
 
 ```ini
 [task_local]
-0 8 * * * https://raw.githubusercontent.com/XHSCF/tencent-video-checkin/main/tencent_video_checkin.js, tag=腾讯视频签到, enabled=true
+50 7 * * * https://raw.githubusercontent.com/XHSCF/tencent-video-checkin/main/tencent_video_checkin.js, tag=腾讯视频签到, enabled=true
 ```
 
 也可以在 Quantumult X 的定时任务界面填写：
 
 ```text
 名称：腾讯视频签到
-Cron：0 8 * * *
+Cron：50 7 * * *
 脚本：https://raw.githubusercontent.com/XHSCF/tencent-video-checkin/main/tencent_video_checkin.js
 ```
 

@@ -8,6 +8,8 @@
 
 const TITLE = "腾讯视频签到";
 const PREF_KEY = "tencent_video_checkin.auth.v1";
+const MAX_ATTEMPTS = 2;
+const RETRY_DELAY_MS = 1200;
 const CHECK_IN_URL =
   "https://vip.video.qq.com/rpc/trpc.new_task_system.task_system.TaskSystem/CheckIn?rpc_data=%7B%7D";
 
@@ -84,17 +86,24 @@ async function runCheckIn() {
     traceparent: createTraceparent(),
   };
 
-  const response = await $task.fetch({
+  const requestOptions = {
     url: CHECK_IN_URL,
     method: "GET",
     headers,
-  });
+  };
+
+  const response = await fetchWithRetry(requestOptions);
 
   const statusCode = Number(response.statusCode || response.status || 0);
   const body = response.body || "";
 
   if (statusCode === 401 || statusCode === 403) {
     notify("登录凭证已失效", `HTTP ${statusCode}，请重新手动签到并捕获凭证`);
+    return;
+  }
+
+  if (statusCode === 429) {
+    notify("请求过于频繁", "服务器限制访问，请稍后再试");
     return;
   }
 
@@ -113,28 +122,71 @@ async function runCheckIn() {
     return;
   }
 
-  const message = String(result.err_msg || result.msg || "");
+  const rawMessage = String(result.err_msg || result.msg || "");
+  const safeServerMessage = sanitizeServerMessage(rawMessage);
   if (Number(result.ret) === 0 && result.check_in_score !== undefined) {
     notify("签到成功", `本次获得 ${result.check_in_score} 点 V力值`);
     return;
   }
 
-  if (/已.*签|重复|已经.*完成|already/i.test(message)) {
-    notify("今日已签到", message || "无需重复执行");
+  if (
+    Number(result.ret) === -2002 ||
+    /已.*签|重复|已经.*完成|already|has\s+check(?:ed)?\s+in|check(?:ed)?\s+in/i.test(
+      rawMessage
+    )
+  ) {
+    notify("今日已签到", "服务器确认今日已完成签到");
     return;
   }
 
-  if (/登录|未登录|凭证|cookie|token|uskey|失效|过期|auth/i.test(message)) {
-    notify("登录凭证可能失效", message || "请重新手动签到并捕获凭证");
+  if (/登录|未登录|凭证|cookie|token|uskey|失效|过期|auth/i.test(rawMessage)) {
+    notify(
+      "登录凭证可能失效",
+      safeServerMessage || "请重新手动签到并捕获凭证"
+    );
     return;
   }
 
   if (Number(result.ret) === 0) {
-    notify("请求成功", message || "服务器未返回成长值");
+    notify("请求成功", safeServerMessage || "服务器未返回成长值");
     return;
   }
 
-  notify("签到失败", `ret=${result.ret ?? "未知"}${message ? `，${message}` : ""}`);
+  notify(
+    "签到失败",
+    `ret=${result.ret ?? "未知"}${safeServerMessage ? `，${safeServerMessage}` : ""}`
+  );
+}
+
+async function fetchWithRetry(options) {
+  let lastError;
+
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    try {
+      const response = await $task.fetch(options);
+      const statusCode = Number(response.statusCode || response.status || 0);
+      const retryableStatus = statusCode === 429 || statusCode >= 500;
+
+      if (retryableStatus && attempt < MAX_ATTEMPTS) {
+        log(`HTTP ${statusCode}，将在短暂等待后重试。`);
+        await delay(RETRY_DELAY_MS);
+        continue;
+      }
+
+      return response;
+    } catch (error) {
+      lastError = error;
+      if (attempt >= MAX_ATTEMPTS) throw error;
+      log("网络请求失败，将在短暂等待后重试一次。");
+      await delay(RETRY_DELAY_MS);
+    }
+  }
+
+  throw lastError || new Error("请求失败");
+}
+
+function delay(milliseconds) {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
 function loadCredentials() {
@@ -175,6 +227,20 @@ function randomHex(length) {
 function safeMessage(error) {
   const message = error && error.message ? error.message : String(error || "未知错误");
   return message.replace(/\s+/g, " ").slice(0, 160);
+}
+
+function sanitizeServerMessage(value) {
+  return String(value || "")
+    .replace(/https?:\/\/\S+/gi, "[已隐藏链接]")
+    .replace(
+      /\b(cookie|token|uskey|ticket|session|openid|userid|uin)\b\s*[:=]\s*[^\s|,;]+/gi,
+      "$1=[已隐藏]"
+    )
+    .replace(/\b[1-9][0-9]{4,15}\b/g, "[已隐藏账号]")
+    .replace(/\b[a-f0-9]{32,}\b/gi, "[已隐藏标识]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 120);
 }
 
 function notify(subtitle, body) {
