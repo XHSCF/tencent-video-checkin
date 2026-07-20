@@ -11,7 +11,7 @@ const PREF_KEY = "tencent_video_checkin.auth.v1";
 const MAX_ATTEMPTS = 2;
 const RETRY_DELAY_MS = 1200;
 const CHECK_IN_URL =
-  "https://vip.video.qq.com/rpc/trpc.new_task_system.task_system.TaskSystem/CheckIn";
+  "https://vip.video.qq.com/rpc/trpc.new_task_system.task_system.TaskSystem/CheckIn?rpc_data=%7B%7D";
 
 const DEFAULT_HEADERS = {
   Accept: "application/json, text/plain, */*",
@@ -140,9 +140,9 @@ async function runCheckIn() {
 
   let result;
   try {
-    result = JSON.parse(body);
+    result = parseResponseBody(body);
   } catch (_) {
-    notify("响应解析失败", `HTTP ${statusCode}，正文不是有效 JSON`);
+    notify("响应解析失败", `HTTP ${statusCode}，无法识别服务器正文`);
     log(`无法解析响应，响应长度：${body.length}`);
     return;
   }
@@ -254,6 +254,44 @@ function isValidCheckInUrl(value) {
 function normalizeRequestMethod(value) {
   const method = String(value || "GET").toUpperCase();
   return method === "POST" ? "POST" : "GET";
+}
+
+function parseResponseBody(value) {
+  const text = String(value || "").trim();
+
+  try {
+    return JSON.parse(text);
+  } catch (_) {
+    // 腾讯也可能使用 application/x-www-form-urlencoded 返回业务结果。
+  }
+
+  const result = {};
+  for (const part of text.split("&")) {
+    const separatorIndex = part.indexOf("=");
+    if (separatorIndex < 0) continue;
+    const key = decodeFormComponent(part.slice(0, separatorIndex));
+    if (!key) continue;
+    result[key] = decodeFormComponent(part.slice(separatorIndex + 1));
+  }
+
+  if (
+    Object.prototype.hasOwnProperty.call(result, "ret") ||
+    Object.prototype.hasOwnProperty.call(result, "err_msg") ||
+    Object.prototype.hasOwnProperty.call(result, "msg")
+  ) {
+    return result;
+  }
+
+  throw new Error("unsupported response format");
+}
+
+function decodeFormComponent(value) {
+  const normalized = String(value || "").replace(/\+/g, " ");
+  try {
+    return decodeURIComponent(normalized);
+  } catch (_) {
+    return normalized;
+  }
 }
 
 function createTraceparent() {
