@@ -11,7 +11,7 @@ const PREF_KEY = "tencent_video_checkin.auth.v1";
 const MAX_ATTEMPTS = 2;
 const RETRY_DELAY_MS = 1200;
 const CHECK_IN_URL =
-  "https://vip.video.qq.com/rpc/trpc.new_task_system.task_system.TaskSystem/CheckIn?rpc_data=%7B%7D";
+  "https://vip.video.qq.com/rpc/trpc.new_task_system.task_system.TaskSystem/CheckIn";
 
 const DEFAULT_HEADERS = {
   Accept: "application/json, text/plain, */*",
@@ -32,15 +32,25 @@ if (typeof $request !== "undefined") {
 }
 
 function captureCredentials() {
+  const requestMethod = String($request.method || "GET").toUpperCase();
+  if (requestMethod === "OPTIONS") {
+    log("忽略不含认证字段的 OPTIONS 预检请求。");
+    $done({});
+    return;
+  }
+
   const headers = $request.headers || {};
   const credential = {
-    version: 1,
+    version: 2,
     cookie: getHeader(headers, "Cookie"),
     uskey: getHeader(headers, "uskey"),
     uskeyBusInfosInput: getHeader(headers, "uskey_bus_infos_input"),
     userAgent: getHeader(headers, "User-Agent"),
     origin: getHeader(headers, "Origin") || DEFAULT_HEADERS.Origin,
     referer: getHeader(headers, "Referer") || DEFAULT_HEADERS.Referer,
+    requestUrl: isValidCheckInUrl($request.url) ? $request.url : CHECK_IN_URL,
+    requestMethod: normalizeRequestMethod(requestMethod),
+    requestBody: typeof $request.body === "string" ? $request.body : "",
     savedAt: new Date().toISOString(),
   };
 
@@ -87,10 +97,16 @@ async function runCheckIn() {
   };
 
   const requestOptions = {
-    url: CHECK_IN_URL,
-    method: "GET",
+    url: isValidCheckInUrl(credential.requestUrl)
+      ? credential.requestUrl
+      : CHECK_IN_URL,
+    method: normalizeRequestMethod(credential.requestMethod),
     headers,
   };
+
+  if (requestOptions.method !== "GET" && credential.requestBody) {
+    requestOptions.body = credential.requestBody;
+  }
 
   const response = await fetchWithRetry(requestOptions);
 
@@ -110,6 +126,15 @@ async function runCheckIn() {
   if (statusCode < 200 || statusCode >= 300) {
     notify("请求失败", `HTTP ${statusCode || "未知"}`);
     log(`服务器返回非成功状态：${statusCode}，响应长度：${body.length}`);
+    return;
+  }
+
+  if (!body.trim()) {
+    notify(
+      "响应为空",
+      `HTTP ${statusCode}，腾讯未返回签到结果，请重新捕获凭证后再试`
+    );
+    log("重试后响应正文仍为空，可能是请求格式或凭证已失效。");
     return;
   }
 
@@ -166,9 +191,19 @@ async function fetchWithRetry(options) {
       const response = await $task.fetch(options);
       const statusCode = Number(response.statusCode || response.status || 0);
       const retryableStatus = statusCode === 429 || statusCode >= 500;
+      const responseBody =
+        response.body === undefined || response.body === null
+          ? ""
+          : String(response.body);
+      const retryableEmptyResponse =
+        statusCode >= 200 && statusCode < 300 && !responseBody.trim();
 
-      if (retryableStatus && attempt < MAX_ATTEMPTS) {
-        log(`HTTP ${statusCode}，将在短暂等待后重试。`);
+      if ((retryableStatus || retryableEmptyResponse) && attempt < MAX_ATTEMPTS) {
+        log(
+          retryableEmptyResponse
+            ? `HTTP ${statusCode} 但响应为空，将在短暂等待后重试。`
+            : `HTTP ${statusCode}，将在短暂等待后重试。`
+        );
         await delay(RETRY_DELAY_MS);
         continue;
       }
@@ -208,6 +243,17 @@ function getHeader(headers, targetName) {
     if (name.toLowerCase() === target) return String(headers[name] || "");
   }
   return "";
+}
+
+function isValidCheckInUrl(value) {
+  return /^https:\/\/vip\.video\.qq\.com\/rpc\/trpc\.new_task_system\.task_system\.TaskSystem\/CheckIn(?:\?.*)?$/i.test(
+    String(value || "")
+  );
+}
+
+function normalizeRequestMethod(value) {
+  const method = String(value || "GET").toUpperCase();
+  return method === "POST" ? "POST" : "GET";
 }
 
 function createTraceparent() {
